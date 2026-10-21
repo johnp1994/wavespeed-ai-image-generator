@@ -20,3 +20,16 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Data / caches
+.cache/
+hf_cache/
+*.csv
+*.parquet
+.ipynb_checkpoints/
+
+# Credentials
+*.json
+!.env.example
+venv/
+.venv/

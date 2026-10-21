@@ -9,3 +9,11 @@ build/
 .git/
 .gitignore
 README.md
+venv/
+.venv/
+*.csv
+*.parquet
+.cache/
+Dockerfile
+.dockerignore
+.env.example

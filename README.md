@@ -1,144 +1,75 @@
-# WaveSpeed AI Image Generator – Cloud Run (FastAPI)
+# WARN Act Prospect Pipeline � Cloud Run (FastAPI)
 
-A FastAPI microservice that accepts one or more text prompts, concurrently submits image jobs to the WaveSpeed AI API, polls **every** job until done, and only returns the JSON response once **all** images are complete.
+Loads the WARN Act layoff notices dataset from Hugging Face (`APProjects/us-warn-act-layoffs-notices-daily`), scores and prioritizes prospects, and exports them to Google Sheets.
 
----
+## Endpoints
 
-## Endpoint
-
-### `POST /generate`
-
-**Request body**
-```json
-{
-  "prompts": ["a golden retriever on the moon", "a futuristic Tokyo skyline"],
-  "seed": -1,
-  "size": "1024*1024"
-}
-```
-
-**Response** (returned only after every image is finished)
-```json
-{
-  "results": [
-    {
-      "prompt": "a golden retriever on the moon",
-      "status": "completed",
-      "urls": ["https://cdn.wavespeed.ai/..."]
-    },
-    {
-      "prompt": "a futuristic Tokyo skyline",
-      "status": "completed",
-      "urls": ["https://cdn.wavespeed.ai/..."]
-    }
-  ]
-}
-```
-
-### `GET /health`
-Returns `{"status": "ok"}` — used by Cloud Run as a readiness probe.
-
----
+- `POST /run` � runs the pipeline and overwrites the Google Sheet. Add `?export=false` to skip Sheets. Returns record counts, the sheet URL and the top inferred industries.
+- `GET /health` � readiness probe.
 
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `WAVESPEED_API_KEY` | *(required)* | WaveSpeed API Bearer token |
-| `POLL_INTERVAL_SECONDS` | `2` | How often to poll each job |
-| `POLL_TIMEOUT_SECONDS` | `300` | Max wait per job before timeout |
+| `HF_TOKEN` | *(optional)* | Hugging Face token |
+| `HF_DATASET` | `APProjects/us-warn-act-layoffs-notices-daily` | Dataset to load |
+| `SHEET_NAME` | `Prioritized_Data_Acquisition_Targets` | Sheet to open/create |
+| `SPREADSHEET_ID` | *(recommended)* | Existing sheet ID (overrides name) |
+| `SHARE_WITH_EMAIL` | *(optional)* | Share a newly created sheet with this email |
 
-Copy `.env.example` → `.env` and fill in your key for local dev.
+## Google Sheets auth
 
----
+Colab login is replaced by Application Default Credentials. On Cloud Run, the service account is used:
 
-## Local Development
+1. Enable the **Google Sheets API** and **Google Drive API** in your project.
+2. Create a Sheet and share it (Editor) with the Cloud Run service account email, then set `SPREADSHEET_ID`.
+
+Locally: `gcloud auth application-default login --scopes=https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/cloud-platform`
+
+## Local development
 
 ```powershell
-# 1. Install dependencies
 pip install -r requirements.txt
-
-# 2. Set your API key (or create a .env and load it)
-$env:WAVESPEED_API_KEY = "YOUR_KEY_HERE"
-
-# 3. Start the dev server
+$env:HF_TOKEN = "..."
 uvicorn main:app --reload --port 8000
-
-# 4. Test it
-Invoke-RestMethod -Method POST -Uri http://localhost:8000/generate `
-  -ContentType "application/json" `
-  -Body '{"prompts": ["a sunset over mountains"]}'
+Invoke-RestMethod -Method POST -Uri "http://localhost:8000/run?export=false"
 ```
-
-Visit `http://localhost:8000/docs` for the interactive Swagger UI.
-
----
 
 ## Docker
 
 ```powershell
-# Build
-docker build -t wavespeed-ai .
-
-# Run
-docker run -p 8080:8080 -e WAVESPEED_API_KEY=YOUR_KEY -e PORT=8080 wavespeed-ai
+docker build -t warn-act .
+docker run -p 8080:8080 -e HF_TOKEN=... warn-act
 ```
 
----
+## Deploy to Cloud Run
 
-## Deploy to Google Cloud Run
-
-### Option A — Direct source deploy (simplest)
 ```bash
-gcloud run deploy wavespeed-ai \
+gcloud run deploy warn-act \
   --source . \
   --region us-central1 \
-  --allow-unauthenticated \
-  --set-env-vars WAVESPEED_API_KEY=YOUR_KEY \
-  --timeout 600
+  --memory 2Gi \
+  --timeout 900 \
+  --set-env-vars SPREADSHEET_ID=YOUR_SHEET_ID \
+  --set-secrets HF_TOKEN=hf-token:latest \
+  --no-allow-unauthenticated
 ```
 
-> **Note:** Set `--timeout 600` (10 min) so Cloud Run doesn't kill long polling sessions.
-
-### Option B — Build via Artifact Registry first
-```bash
-# 1. Build & push
-gcloud builds submit --tag gcr.io/YOUR_PROJECT_ID/wavespeed-ai
-
-# 2. Deploy
-gcloud run deploy wavespeed-ai \
-  --image gcr.io/YOUR_PROJECT_ID/wavespeed-ai \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --set-env-vars WAVESPEED_API_KEY=YOUR_KEY \
-  --timeout 600
-```
-
-### Using a Secret instead of plain env var (recommended)
-```bash
-# Store the key as a secret
-echo -n "YOUR_KEY" | gcloud secrets create wavespeed-api-key --data-file=-
-
-# Reference it in the deploy command
-gcloud run deploy wavespeed-ai \
-  --source . \
-  --region us-central1 \
-  --set-secrets WAVESPEED_API_KEY=wavespeed-api-key:latest \
-  --timeout 600
-```
-
----
+Trigger on a schedule with Cloud Scheduler (OIDC auth) calling `POST /run`.
 
 ## Calling from n8n
 
-Replace your two existing HTTP Request nodes with a single **HTTP Request** node:
+Add an **HTTP Request** node:
 
-- **Method:** POST  
-- **URL:** `https://<your-cloud-run-url>/generate`  
-- **Body (JSON):**
+- **Method:** POST
+- **URL:** `https://<your-cloud-run-url>/run`
+- **Header:** `X-API-Key: <your API_KEY>` (only if you set `API_KEY`)
+- **Body (JSON, all fields optional):**
 ```json
-{
-  "prompts": ["={{ $json.output }}"]
-}
+{ "only_ideal": true, "states": ["CA", "TX"], "max_priority_tier": 2, "limit": 100, "export_to_sheets": false }
 ```
-- The response will already contain all completed image URLs — no need for a separate polling step.
+- **Timeout:** raise to ~600000 ms under Options.
+
+The response contains `total_records`, `ideal_prospects`, `returned`, `top_industries`, `sheet_url` and a `records` array. Add a **Split Out** node on `records` to get one n8n item per company.
+
+If the service is deployed with `--no-allow-unauthenticated`, use `--allow-unauthenticated` plus `API_KEY` instead (or configure Google OIDC credentials in n8n).

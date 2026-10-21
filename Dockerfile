@@ -1,4 +1,4 @@
-# ---------- build stage ----------
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -11,7 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 
 # Cloud Run injects PORT; default to 8080 for local Docker runs
-ENV PORT=8080
+ENV PORT=8080 \
+    HF_HOME=/tmp/hf_cache
 
 EXPOSE 8080
 
