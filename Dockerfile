@@ -1,19 +1,22 @@
-# ---------- build stage ----------
 FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install dependencies first (layer cache friendly)
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+ENV PYTHONUNBUFFERED=1 \
+    PORT=8080
 
-# Copy source
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt \
+    && useradd --create-home --uid 10001 appuser
+
 COPY main.py .
 
-# Cloud Run injects PORT; default to 8080 for local Docker runs
-ENV PORT=8080
+USER appuser
 
 EXPOSE 8080
 
-# Use shell form so $PORT is expanded at runtime
-CMD uvicorn main:app --host 0.0.0.0 --port $PORT
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8080') + '/health')"
+
+# exec so uvicorn is PID 1 and receives Cloud Run's SIGTERM.
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT}"]
