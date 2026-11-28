@@ -274,7 +274,7 @@ Poll retries apply to `408`, `429`, `500`, `502`, `503`, `504`, and to dropped G
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check .
 ruff format --check .
-pytest
+python -m pytest
 ```
 
 Tests mock WaveSpeed with [respx](https://github.com/lundberg/respx). No API key is required. CI runs ruff, pytest, and a Docker build that must answer `/health`.
