@@ -8,4 +8,9 @@ dist/
 build/
 .git/
 .gitignore
+.venv/
+.pytest_cache/
+.ruff_cache/
+tests/
+.github/
 README.md
